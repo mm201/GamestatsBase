@@ -1,0 +1,24 @@
+---
+name: Lint
+on: pull_request
+
+permissions:
+    contents: read
+
+jobs:
+    lint:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/setup-dotnet@v6
+              with:
+                  dotnet-version: 10.0.x
+            - name: Lint
+              # 'rescueExist.ashx.cs' has unreachable code, so allow that.
+              run: dotnet build Sample -warnaserror -warnnotaserror:CS0162
+            - name: Check GamestatsBase formatting
+              if: ${{ !cancelled() }}
+              run: dotnet format GamestatsBase --verify-no-changes
+            - name: Check Sample formatting
+              if: ${{ !cancelled() }}
+              run: dotnet format Sample --verify-no-changes
