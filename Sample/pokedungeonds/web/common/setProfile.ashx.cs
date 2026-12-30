@@ -12,7 +12,7 @@ namespace Sample.pokedungeonds.web.common
     /// </summary>
     public class setProfile : GamestatsHandler
     {
-        public setProfile() : base("TXqjDDOLhPySKSztgBHY", 114069, 32153, 512, 1631340900, "pokedungeonds", 
+        public setProfile() : base("TXqjDDOLhPySKSztgBHY", 114069, 32153, 512, 1631340900, "pokedungeonds",
             GamestatsRequestVersions.Version2, GamestatsResponseVersions.Version1)
         {
 
@@ -22,7 +22,7 @@ namespace Sample.pokedungeonds.web.common
         {
             response.Write(new byte[] { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
                 0, 8);
-            
+
         }
     }
 }

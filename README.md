@@ -11,17 +11,29 @@ requests or new issues so I can verify your fix.
 
 ## Usage
 
-In general, you'll want to perform URL rewriting in your global.asax handler to
-forward the game's .asp requests to the .ashx file where you implement your
-gamestats logic. In the .ashx handler, instead of implementing IHttpHandler,
-you will inherit from GamestatsBase.GamestatsHandler and add a constructor
-where you provide the game-specific secret constants. (These constants will be
-contained within the game binary and helping you find them is outside the scope
-of this project.)
+Inherit from GamestatsBase.GamestatsHandler, implement your gamestats logic in
+ProcessGamestatsRequest, and add a constructor where you provide the
+game-specific secret constants. (These constants will be contained within the
+game binary and helping you find them is outside the scope of this project.)
+Then map each of the game's .asp URLs to your handler in an ASP.NET Core app:
+
+    app.Map("/game/page.asp", context => new MyHandler().ProcessRequestAsync(context));
 
 Please see the included (albeit incomplete) Tetris DS example and the more
 robust [Poké Classic Framework](https://github.com/mm201/pkmn-classic-framework)
 project for examples of this library in use.
+
+## Running the sample
+
+Install the .NET 10 SDK and ASP.NET Core runtime. Then, from the root of this repository:
+`dotnet run --project Sample --urls http://0.0.0.0:8080`
+
+Active sessions are listed at `/sessions` in debug builds. Formatting is checked by `dotnet build`. To fix it:
+
+```shell
+dotnet format GamestatsBase
+dotnet format Sample
+```
 
 ## Note
 

@@ -11,12 +11,13 @@ using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using System.Web;
-using System.Web.SessionState;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Primitives;
 
 namespace GamestatsBase
 {
-    public class GamestatsHandler : IHttpHandler, IRequiresSessionState
+    public class GamestatsHandler
     {
         public GamestatsHandler(string initString, GamestatsRequestVersions reqVersion,
             GamestatsResponseVersions respVersion, bool encryptedRequest = true,
@@ -34,7 +35,7 @@ namespace GamestatsBase
             Initialize(salt, rngMul, rngAdd, rngMod, hashMask, gameId, reqVersion, respVersion, encryptedRequest, requireSession);
         }
 
-        public GamestatsHandler(string salt, uint rngMul, uint rngAdd, uint rngMod, 
+        public GamestatsHandler(string salt, uint rngMul, uint rngAdd, uint rngMod,
             uint hashMask,
             string gameId, GamestatsRequestVersions reqVersion, GamestatsResponseVersions respVersion,
             bool encryptedRequest = true, bool requireSession = true)
@@ -42,7 +43,7 @@ namespace GamestatsBase
             Initialize(salt, rngMul, rngAdd, rngMod, hashMask, gameId, reqVersion, respVersion, encryptedRequest, requireSession);
         }
 
-        private void Initialize(string salt, uint rngMul, uint rngAdd, uint rngMod, 
+        private void Initialize(string salt, uint rngMul, uint rngAdd, uint rngMod,
             uint hashMask,
             string gameId, GamestatsRequestVersions reqVersion, GamestatsResponseVersions respVersion,
             bool encryptedRequest, bool requireSession)
@@ -77,17 +78,47 @@ namespace GamestatsBase
             protected set;
         }
 
-        public void ProcessRequest(HttpContext context)
+        /// <summary>
+        /// Handles a request. The response is buffered so that handlers can write
+        /// to it synchronously and the game always gets a Content-Length.
+        /// </summary>
+        public async Task ProcessRequestAsync(HttpContext context)
         {
-            if (context.Request.HttpMethod != "POST" &&
-                context.Request.HttpMethod != "GET")
+            if (context.Request.HasFormContentType) await context.Request.ReadFormAsync();
+
+            Stream body = context.Response.Body;
+            using MemoryStream buffer = new MemoryStream();
+            context.Response.Body = buffer;
+            context.Response.ContentType = "text/html; charset=utf-8";
+            try
+            {
+                ProcessRequest(context);
+            }
+            finally
+            {
+                context.Response.Body = body;
+                GamestatsSessionManager.FromContext(context).PruneSessions();
+            }
+
+            context.Response.ContentLength = buffer.Length;
+            buffer.Position = 0;
+            await buffer.CopyToAsync(body);
+        }
+
+        private void ProcessRequest(HttpContext context)
+        {
+            if (context.Request.Method != "POST" &&
+                context.Request.Method != "GET")
             {
                 ShowError(context, 400);
                 return;
             }
 
-            NameValueCollection form = context.Request.HttpMethod == "POST" ?
-                context.Request.Form : context.Request.QueryString;
+            IEnumerable<KeyValuePair<string, StringValues>> args =
+                context.Request.Method == "GET" ? context.Request.Query :
+                context.Request.HasFormContentType ? context.Request.Form : [];
+            NameValueCollection form = new NameValueCollection();
+            foreach (var arg in args) form.Add(arg.Key, arg.Value);
 
             int pid;
             if (form["pid"] == null ||
@@ -98,7 +129,7 @@ namespace GamestatsBase
                 return;
             }
 
-            string rawPath = context.Request.RawUrl;
+            string rawPath = context.Features.Get<IHttpRequestFeature>().RawTarget;
             int qmPos = rawPath.IndexOf('?');
             if (qmPos >= 0)
                 rawPath = rawPath.Substring(0, qmPos);
@@ -112,7 +143,7 @@ namespace GamestatsBase
                 GamestatsSession session = CreateSession(pid, rawPath);
                 SessionManager.Add(session);
 
-                context.Response.Write(session.Token);
+                Write(context, session.Token);
                 return;
             }
             else if (form.Count >= 3)
@@ -120,7 +151,7 @@ namespace GamestatsBase
                 // this is a main request
                 if ((form["hash"] == null && RequireSession) ||
                     form["data"] == null ||
-                    form["data"].Length < 
+                    form["data"].Length <
                     ((RequestVersion != GamestatsRequestVersions.Version3) ? 12 : 16))
                 {
                     // arguments missing, partial check for data length.
@@ -141,9 +172,8 @@ namespace GamestatsBase
 
                 GamestatsSession session = null;
 
-                if (form["hash"] != null && SessionManager.Sessions.ContainsKey(form["hash"]))
+                if (form["hash"] != null && SessionManager.Sessions.TryGetValue(form["hash"], out session))
                 {
-                    session = SessionManager.Sessions[form["hash"]];
                     if (session.GameId != GameId)
                     {
                         // matched wrong game. Highly unlikely
@@ -162,7 +192,7 @@ namespace GamestatsBase
                 try
                 {
                     data = DecryptData(form["data"]);
-                    if (data.Length < ((RequestVersion != GamestatsRequestVersions.Version3) 
+                    if (data.Length < ((RequestVersion != GamestatsRequestVersions.Version3)
                         ? 4 : 8))
                     {
                         // data too short to contain a pid
@@ -233,10 +263,10 @@ namespace GamestatsBase
                 response.Dispose();
                 response = null;
 
-                context.Response.OutputStream.Write(responseArray, 0, responseArray.Length);
+                context.Response.Body.Write(responseArray, 0, responseArray.Length);
 
                 if (ResponseVersion != GamestatsResponseVersions.Version1)
-                    context.Response.Write(ResponseChecksum(responseArray));
+                    Write(context, ResponseChecksum(responseArray));
             }
             else
             {
@@ -255,18 +285,15 @@ namespace GamestatsBase
         {
             context.Response.StatusCode = responseCode;
 #if DEBUG
-            context.Response.Write(message);
+            Write(context, message);
 #else
-            context.Response.Write(GamestatsException.defaultMessage(responseCode));
+            Write(context, GamestatsException.defaultMessage(responseCode));
 #endif
         }
 
-        public virtual bool IsReusable
+        private static void Write(HttpContext context, string text)
         {
-            get
-            {
-                return true;
-            }
+            context.Response.Body.Write(Encoding.UTF8.GetBytes(text));
         }
 
         public virtual void ProcessGamestatsRequest(byte[] request, MemoryStream response, string url, int pid, HttpContext context, GamestatsSession session)
@@ -347,12 +374,8 @@ namespace GamestatsBase
             return Convert.ToBase64String(data).Replace('+', '-').Replace('/', '_');
         }
 
-        private static SHA1 m_sha1;
-
         private string ResponseChecksum(byte[] responseArray)
         {
-            if (m_sha1 == null) m_sha1 = SHA1.Create();
-
             string toCheck = Salt + ToUrlSafeBase64String(responseArray) + Salt;
 
             byte[] data = new byte[toCheck.Length];
@@ -361,7 +384,7 @@ namespace GamestatsBase
             writer.Write(toCheck);
             writer.Flush();
 
-            return m_sha1.ComputeHash(data).ToHexStringLower();
+            return SHA1.HashData(data).ToHexStringLower();
         }
     }
 

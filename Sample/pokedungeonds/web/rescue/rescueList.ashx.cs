@@ -20,7 +20,7 @@ namespace Sample.pokedungeonds.web.rescue
 
         public override void ProcessGamestatsRequest(byte[] request, MemoryStream response, string url, int pid, HttpContext context, GamestatsSession session)
         {
-            
+
         }
     }
 }

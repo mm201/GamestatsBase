@@ -20,7 +20,7 @@ namespace Sample
 
         public override void ProcessGamestatsRequest(byte[] request, System.IO.MemoryStream response, string url, int pid, HttpContext context, GamestatsSession session)
         {
-            
+
         }
     }
 }

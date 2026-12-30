@@ -1,0 +1,19 @@
+root = true
+
+[*]
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{config,csproj,props}]
+indent_size = 2
+
+[*.cs]
+charset = utf-8-bom
+
+# Formatting: "dotnet format" fixes these, "dotnet build" reports them.
+dotnet_diagnostic.IDE0055.severity = warning
+
+# Handler classes are named after the lower-case URLs they serve.
+dotnet_diagnostic.CS8981.severity = none
