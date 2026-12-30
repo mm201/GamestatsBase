@@ -15,7 +15,7 @@ namespace Sample.tetrisds
     /// </summary>
     public class store : GamestatsHandler
     {
-        public store() : base("Wo3vqrDoL56sAdveYeC1", 0, 0, 0, 0, "tetrisds", 
+        public store() : base("Wo3vqrDoL56sAdveYeC1", 0, 0, 0, 0, "tetrisds",
             GamestatsRequestVersions.Version1, GamestatsResponseVersions.Version1, false, true)
         {
 
@@ -23,13 +23,13 @@ namespace Sample.tetrisds
 
         public override void ProcessGamestatsRequest(byte[] request, System.IO.MemoryStream response, string url, int pid, HttpContext context, GamestatsSession session)
         {
-            byte[] nameBytes = FromUrlSafeBase64String(context.Request.QueryString["name"]);
+            byte[] nameBytes = FromUrlSafeBase64String(context.Request.Query["name"]);
             char[] nameChars = new char[nameBytes.Length >> 1];
 
             Buffer.BlockCopy(nameBytes, 0, nameChars, 0, nameBytes.Length);
             String name = new String(nameChars);
 
-            String region = context.Request.QueryString["region"];
+            String region = context.Request.Query["region"];
 
             // todo: Figure out what the data contains and how to parse it, so
             // we can have a leaderboard.

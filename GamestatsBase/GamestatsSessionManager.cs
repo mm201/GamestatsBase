@@ -3,76 +3,57 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 using System;
-using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Reflection;
 using System.Text;
-using System.Web;
-using System.Web.Caching;
+using System.Threading;
 
 namespace GamestatsBase
 {
     public class GamestatsSessionManager
     {
-        public readonly Dictionary<string, GamestatsSession> Sessions 
-            = new Dictionary<string, GamestatsSession>();
+        public readonly ConcurrentDictionary<string, GamestatsSession> Sessions
+            = new ConcurrentDictionary<string, GamestatsSession>();
 
-        public GamestatsSessionManager(HttpApplication application)
-        {
-            m_application = application;
-        }
+        private static readonly GamestatsSessionManager m_instance = new GamestatsSessionManager();
 
-        private HttpApplication m_application;
+        private long m_nextPrune;
 
+        /// <summary>
+        /// Removes expired sessions. This has to look at every session, so it
+        /// does nothing if it already ran within the last minute.
+        /// </summary>
         public void PruneSessions()
         {
             DateTime now = DateTime.UtcNow;
+            long nextPrune = Interlocked.Read(ref m_nextPrune);
+            if (now.Ticks < nextPrune) return;
+            // If several requests get here at once, only one does the work.
+            if (Interlocked.CompareExchange(ref m_nextPrune, now.AddMinutes(1).Ticks, nextPrune) != nextPrune) return;
 
-            lock (Sessions)
+            foreach (var session in Sessions)
             {
-                Queue<string> toRemove = new Queue<string>();
-                foreach (var session in Sessions)
-                {
-                    if (session.Value.ExpiryDate < now) toRemove.Enqueue(session.Key);
-                }
-                while (toRemove.Count > 0)
-                {
-                    Sessions.Remove(toRemove.Dequeue());
-                }
+                if (session.Value.ExpiryDate < now) Sessions.TryRemove(session);
             }
         }
 
         public void Add(GamestatsSession session)
         {
-            lock (Sessions)
-            {
-                Sessions.Add(session.Hash, session);
-            }
+            Sessions[session.Hash] = session;
         }
 
         public void Remove(GamestatsSession session)
         {
-            lock (Sessions)
-            {
-                Sessions.Remove(session.Hash);
-            }
+            Sessions.TryRemove(session.Hash, out _);
         }
 
         /// <summary>
-        /// Retrieves the GamestatsSessionManager from the context's application state.
+        /// Retrieves the GamestatsSessionManager, which is shared by the whole process.
         /// </summary>
         public static GamestatsSessionManager FromContext(HttpContext context)
         {
-            object oManager = context.Application["GamestatsSessionManager"];
-            GamestatsSessionManager manager = oManager as GamestatsSessionManager;
-
-            if (manager == null)
-            {
-                manager = new GamestatsSessionManager(context.ApplicationInstance);
-                context.Application.Add("GamestatsSessionManager", manager);
-            }
-
-            return manager;
+            return m_instance;
         }
 
         /// <summary>
@@ -81,25 +62,21 @@ namespace GamestatsBase
         /// </summary>
         /// <param name="pid">Gamespy player ID</param>
         /// <param name="url">URL where the desired session began</param>
-        /// <returns>The found session or null if none was found</returns>
+        /// <returns>The oldest matching session or null if none was found</returns>
         public GamestatsSession FindSession(int pid, string url)
         {
             // todo: keep a hash table of pids that maps them onto session objects
             GamestatsSession result = null;
 
-            lock (Sessions)
+            // todo: if there's more than one matching session, delete them all.
+            // Enumerating Sessions rather than Sessions.Values avoids locking it.
+            foreach (var pair in Sessions)
             {
-                foreach (GamestatsSession sess in Sessions.Values)
+                GamestatsSession sess = pair.Value;
+                if (sess.PID == pid && sess.URL == url &&
+                    (result == null || sess.ExpiryDate < result.ExpiryDate))
                 {
-                    if (sess.PID == pid && sess.URL == url)
-                    {
-                        if (result != null)
-                        {
-                            // todo: there's more than one matching session... delete them all.
-                        }
-                        return sess; // temp until I get it to cleanup old sessions
-                        result = sess;
-                    }
+                    result = sess;
                 }
             }
             return result;
